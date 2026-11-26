@@ -86,7 +86,7 @@ export function applyShot(game, input, shot) {
     });
     game.ringsPassed = 8;
     game.score = 2000;
-    game.say('ALL RINGS CLEAR — now land on runway 09!', 5);
+    game.say('ALL RINGS CLEAR — circle back and land on runway 09!', 5);
     settle(game, input, 20);
     return;
   }

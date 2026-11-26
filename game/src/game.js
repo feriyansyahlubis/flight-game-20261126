@@ -156,7 +156,7 @@ export class Game {
             this.sound.ring();
           }
           if (this.ringsPassed === RING_COUNT) {
-            this.say('ALL RINGS CLEAR — now land on runway 09!', 5);
+            this.say('ALL RINGS CLEAR — circle back and land on runway 09!', 5);
           }
         } else {
           this.say(`MISSED RING ${ring.index + 1} — keep flying, it stays open`, 2.5);

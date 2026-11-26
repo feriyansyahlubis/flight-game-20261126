@@ -65,7 +65,10 @@ export function drawHUD(ctx, game, W, H) {
   ctx.font = 'bold 13px monospace';
   ctx.textAlign = 'center';
   for (let off = -60; off <= 60; off += 5) {
-    let d = Math.round(hdg + off);
+    // Snap the tick to the 5-degree grid: with a raw round() the labels
+    // vanished whenever the heading's fractional part kept every tick off
+    // a multiple of 30 (the tape showed ticks but no numbers at all).
+    let d = Math.round((hdg + off) / 5) * 5;
     d = ((d % 360) + 360) % 360;
     const x = W / 2 + off * (tapeW / 130);
     const major = d % 30 === 0;

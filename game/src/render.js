@@ -3,9 +3,9 @@
 // Meridian Ridge Run — original code, written for this entry.
 
 import { terrainHeight, terrainColour } from './terrain.js';
-import { valueNoise2 } from './rng.js';
+import { valueNoise2, mulberry32 } from './rng.js';
 import { clamp, lerp, smoothstep } from './util.js';
-import { courseX, RUNWAY_Z, RUNWAY_ALT } from './path.js';
+import { courseX, courseHeading, RUNWAY_Z, RUNWAY_ALT } from './path.js';
 
 const FOV = 1.19; // ~68 degrees vertical
 const HORIZON = 0.46; // horizon line as a fraction of canvas height
@@ -76,6 +76,9 @@ export function drawScene(ctx, game, W, H) {
   drawSky(ctx, game, camera, W, H);
   drawRidges(ctx, game, camera, W, H);
   drawTerrain(ctx, game, camera, W, H);
+  drawValleyRibbon(ctx, game, camera, riverOffset, 13, [74, 134, 184]); // river
+  drawValleyRibbon(ctx, game, camera, roadOffset, 5, [168, 158, 138]); // valley road
+  drawTrees(ctx, game, camera);
   drawRunway(ctx, game, camera);
   drawTown(ctx, game, camera);
   drawClouds(ctx, game, camera);
@@ -173,6 +176,11 @@ function drawTerrain(ctx, game, camera, W, H) {
       if (!a.p || !b.p || !c.p || !e.p) continue;
       const hAvg = (a.h + b.h + c.h + e.h) / 4;
       let col = terrainColour(hAvg, (a.wx + c.wx) / 2, (a.wz + c.wz) / 2, seed);
+      // Fake sun shading: ground rising towards the camera catches the
+      // light, ground falling away darkens, so hills get visible relief.
+      const slope = (e.h + c.h) / 2 - (a.h + b.h) / 2;
+      const sun = clamp(1 + slope * 0.0035, 0.86, 1.14);
+      col = [Math.round(col[0] * sun), Math.round(col[1] * sun), Math.round(col[2] * sun)];
       if (fogT > 0) col = mixColour(col, FOG, fogT);
       ctx.fillStyle = rgb(col);
       ctx.beginPath();
@@ -186,6 +194,97 @@ function drawTerrain(ctx, game, camera, W, H) {
   }
   // The farthest row ends just short of the horizon; the sky gradient
   // below it reads as haze, so no band is painted here.
+}
+
+// A winding ribbon laid over the valley floor: a river or a road that the
+// pilot can follow by eye. Sampled along the course, each segment projected
+// onto the terrain so the ribbon hugs the ground.
+function riverOffset(z) {
+  return 130 * Math.sin(z * 0.0009 + 2.0) + 60 * Math.sin(z * 0.0023 + 0.5);
+}
+
+function roadOffset(z) {
+  return -95 + 45 * Math.sin(z * 0.0013 + 0.7);
+}
+
+function drawValleyRibbon(ctx, game, camera, offsetFn, halfWidth, colour) {
+  const seed = game.seed;
+  const z0 = Math.max(0, camera.cam.z - 300);
+  const z1 = camera.cam.z + 4200;
+  let prev = null;
+  for (let z = z0; z <= z1; z += 120) {
+    const heading = courseHeading(z);
+    const px = Math.cos(heading);
+    const pz = -Math.sin(heading);
+    const cx = courseX(z) + offsetFn(z);
+    const ground = terrainHeight(cx, z, seed);
+    if (ground > 90) {
+      prev = null; // ribbon stays on the valley floor, not up the walls
+      continue;
+    }
+    const cy = ground + 1.2;
+    const left = project(camera, cx - px * halfWidth, cy, z - pz * halfWidth);
+    const right = project(camera, cx + px * halfWidth, cy, z + pz * halfWidth);
+    const mid = project(camera, cx, cy, z);
+    if (!left || !right || !mid || mid.d > 3000) {
+      prev = null;
+      continue;
+    }
+    if (prev) {
+      const fogT = clamp(mid.d / 2600, 0, 0.85);
+      ctx.fillStyle = rgb(mixColour(colour, FOG, fogT));
+      ctx.beginPath();
+      ctx.moveTo(prev.left.x, prev.left.y);
+      ctx.lineTo(prev.right.x, prev.right.y);
+      ctx.lineTo(right.x, right.y);
+      ctx.lineTo(left.x, left.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    prev = { left, right };
+  }
+}
+
+// Deterministic conifer scatter along the valley sides, so the green
+// foreground has vertical texture. Far-to-near so nearer trees overlap.
+function drawTrees(ctx, game, camera) {
+  const rng = mulberry32((game.seed ^ 0x5eed) >>> 0);
+  const list = [];
+  for (let i = 0; i < 260; i++) {
+    const z = rng() * 12000;
+    const side = rng() < 0.5 ? -1 : 1;
+    const off = side * (170 + rng() * 520);
+    const x = courseX(z) + off;
+    const y = terrainHeight(x, z, game.seed);
+    if (y < 8 || y > 230) continue; // trees grow on green ground only
+    const p = project(camera, x, y, z);
+    if (!p || p.d < 40 || p.d > 2000) continue;
+    if (p.x < -40 || p.x > camera.W + 40 || p.y < 0 || p.y > camera.H) continue;
+    list.push({ p, s: camera.focal / p.d, h: 14 + rng() * 16 });
+  }
+  list.sort((a, b) => b.p.d - a.p.d);
+  for (const t of list) {
+    const hPx = t.h * t.s;
+    if (hPx < 3) continue;
+    const wPx = hPx * 0.55;
+    const shade = clamp(1 - t.p.d / 3200, 0.3, 1);
+    ctx.fillStyle = rgb([Math.round(96 * shade), Math.round(70 * shade), Math.round(48 * shade)]);
+    ctx.fillRect(t.p.x - wPx * 0.06, t.p.y - hPx * 0.3, wPx * 0.12, hPx * 0.3);
+    ctx.fillStyle = rgb([Math.round(34 * shade), Math.round(92 * shade), Math.round(46 * shade)]);
+    ctx.beginPath();
+    ctx.moveTo(t.p.x, t.p.y - hPx);
+    ctx.lineTo(t.p.x - wPx / 2, t.p.y - hPx * 0.35);
+    ctx.lineTo(t.p.x + wPx / 2, t.p.y - hPx * 0.35);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = rgb([Math.round(28 * shade), Math.round(78 * shade), Math.round(38 * shade)]);
+    ctx.beginPath();
+    ctx.moveTo(t.p.x, t.p.y - hPx * 0.75);
+    ctx.lineTo(t.p.x - wPx * 0.42, t.p.y - hPx * 0.15);
+    ctx.lineTo(t.p.x + wPx * 0.42, t.p.y - hPx * 0.15);
+    ctx.closePath();
+    ctx.fill();
+  }
 }
 
 function drawRunway(ctx, game, camera) {
@@ -216,7 +315,7 @@ function drawRunway(ctx, game, camera) {
   ctx.fill();
   // White edge lines.
   ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.moveTo(p1.x, p1.y);
   ctx.lineTo(p2.x, p2.y);
@@ -259,6 +358,27 @@ function drawRunway(ctx, game, camera) {
     ctx.textBaseline = 'middle';
     ctx.fillText('09', num.x, num.y);
   }
+  // Approach lights: a row of white dots on the centreline before the
+  // threshold, plus red/white PAPI bars beside it, so the strip reads
+  // from far down the valley on final approach.
+  for (let k = 0; k < 5; k++) {
+    const a = corner(-halfL - 30 - k * 36, 0);
+    if (!a || a.d > 3000) continue;
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, Math.max(2, 1500 / a.d), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const side of [-1, 1]) {
+    for (let k = 0; k < 2; k++) {
+      const a = corner(-halfL + 40, side * (halfW + 16 + k * 14));
+      if (!a || a.d > 3000) continue;
+      ctx.fillStyle = k === 0 ? 'rgba(255,255,255,0.95)' : 'rgba(255,90,78,0.95)';
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, Math.max(2, 1200 / a.d), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 }
 
 function drawTown(ctx, game, camera) {
@@ -273,6 +393,11 @@ function drawTown(ctx, game, camera) {
     const top = project(camera, b.x, b.y + b.h, b.z);
     if (!top) continue;
     const shade = clamp(1 - base.d / 3200, 0.25, 1);
+    // Ground shadow so the building sits on the terrain, not floats above it.
+    ctx.fillStyle = 'rgba(20, 30, 20, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y + 2, w * 0.7, Math.max(2, hgt * 0.12), 0, 0, Math.PI * 2);
+    ctx.fill();
     // Front face (south side, facing the camera approach).
     ctx.fillStyle = rgb([Math.round(168 * shade), Math.round(148 * shade), Math.round(122 * shade)]);
     ctx.fillRect(base.x - w / 2, base.y - hgt, w, hgt);
@@ -337,9 +462,9 @@ function drawRings(ctx, game, camera) {
     const g = project(camera, ring.x, terrainHeight(ring.x, ring.z, game.seed) + 1, ring.z);
     if (g) {
       ctx.strokeStyle = ring.passed
-        ? 'rgba(120, 220, 140, 0.25)'
-        : 'rgba(255, 176, 66, 0.22)';
-      ctx.lineWidth = Math.max(1, s * 0.06);
+        ? 'rgba(120, 220, 140, 0.32)'
+        : 'rgba(255, 176, 66, 0.32)';
+      ctx.lineWidth = Math.max(1, s * 0.08);
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(g.x, g.y);
@@ -347,6 +472,12 @@ function drawRings(ctx, game, camera) {
     }
     const colour = ring.passed ? '#7ddc8a' : '#ffb042';
     const glow = ring.passed ? 'rgba(125,220,138,0.35)' : 'rgba(255,176,66,0.4)';
+    // Wide outer halo so the ring stays visible from far down the valley.
+    ctx.lineWidth = Math.max(1, s * 0.04);
+    ctx.strokeStyle = ring.passed ? 'rgba(125,220,138,0.16)' : 'rgba(255,176,66,0.18)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, s * 1.38, s * 1.16, 0, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.lineWidth = Math.max(2, s * 0.09);
     ctx.strokeStyle = glow;
     ctx.beginPath();
@@ -364,10 +495,15 @@ function drawRings(ctx, game, camera) {
     ctx.arc(p.x, p.y - s * 0.86, Math.max(2, s * 0.07), 0, Math.PI * 2);
     ctx.fill();
     if (!ring.passed && s > 14) {
-      ctx.fillStyle = colour;
-      ctx.font = `bold ${Math.max(11, Math.min(20, s * 0.22))}px monospace`;
+      const fs = Math.max(12, Math.min(22, s * 0.22));
+      ctx.font = `bold ${fs}px monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      // Dark outline so the number reads against bright sky or snow.
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(10, 25, 35, 0.75)';
+      ctx.strokeText(String(ring.index + 1), p.x, p.y);
+      ctx.fillStyle = colour;
       ctx.fillText(String(ring.index + 1), p.x, p.y);
     }
   }
@@ -393,7 +529,8 @@ function drawPlane(ctx, game, W, H) {
   const cy = H * 0.62 - a.pitch * 90;
   // A right bank (positive roll) drops the right wing: clockwise on screen.
   const bank = a.roll;
-  const scale = 1 + clamp(a.speed / 150, 0, 1) * 0.08;
+  // Slightly larger than before: the Kestrel should read clearly at a glance.
+  const scale = 1.14 + clamp(a.speed / 150, 0, 1) * 0.08;
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(bank);
@@ -465,6 +602,13 @@ function drawPlane(ctx, game, W, H) {
   ctx.beginPath();
   ctx.ellipse(0, 8, 17, 40, 0, 0, Math.PI * 2);
   ctx.fill();
+  // Thin dark outline so the pale fuselage holds its edge against snow
+  // and bright sky.
+  ctx.strokeStyle = 'rgba(18, 38, 50, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.ellipse(0, 8, 17, 40, 0, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.fillStyle = '#1f7a7a';
   ctx.beginPath();
   ctx.ellipse(0, -2, 13, 30, 0, Math.PI, 0);

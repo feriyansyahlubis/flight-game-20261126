@@ -39,8 +39,16 @@ export function terrainColour(h, x, z, seed) {
   const shade = 0.93 + n * 0.14;
   let c;
   if (h < 7) c = [216, 194, 122]; // beach sand
-  else if (h < 150) c = [74 + n * 26, 124 + n * 30, 58 + n * 18]; // meadow
-  else if (h < 240) c = [96 + n * 22, 110 + n * 18, 66 + n * 14]; // forested slopes
+  else if (h < 150) {
+    // Meadow, broken up so the valley floor reads as real farmland:
+    // broad noise picks out straw-coloured harvested fields, and dense
+    // forest blobs cut dark green patches into the grass.
+    const field = fbm2(x * 0.0011 + 5.5, z * 0.0011 + 9.1, seed + 31, 2);
+    const forest = fbm2(x * 0.004 + 13.7, z * 0.004 + 5.2, seed + 23, 2);
+    if (forest > 0.64) c = [44, 86, 42]; // conifer forest
+    else if (field > 0.62) c = [150 + n * 20, 146 + n * 18, 82 + n * 12]; // straw field
+    else c = [74 + n * 26, 124 + n * 30, 58 + n * 18]; // meadow
+  } else if (h < 240) c = [96 + n * 22, 110 + n * 18, 66 + n * 14]; // forested slopes
   else if (h < 400) c = [138, 122, 104]; // bare rock
   else c = [238, 242, 245]; // snow
   const s = clamp(shade, 0.7, 1.12);
